@@ -7,13 +7,9 @@ const {
   nativeImage,
 } = require("electron");
 
-// Compare the same patch of the proposed and current view. This catches a
-// moving target even when the app offers no usable accessibility metadata.
-function region(frame, step, marker) {
-  const image = nativeImage.createFromDataURL(frame);
-  const { width, height } = image.getSize();
-  if (!width || !height) throw Error("Cannot check the current screen.");
-  if (!step.action.includes("click")) return image;
+function cropRect(width, height, step) {
+  if (!step.action.includes("click"))
+    return { x: 0, y: 0, w: width, h: height };
   const w = Math.min(240, width),
     h = Math.min(108, height);
   const x = Math.min(
@@ -24,37 +20,91 @@ function region(frame, step, marker) {
     height - h,
     Math.max(0, Math.round((step.y * height) / 1000 - h / 2)),
   );
+  return { x, y, w, h };
+}
+// Compare the same patch of the proposed and current view. This catches a
+// moving target even when the app offers no usable accessibility metadata.
+function region(frame, step, marker) {
+  const image = nativeImage.createFromDataURL(frame);
+  const { width, height } = image.getSize();
+  if (!width || !height) throw Error("Cannot check the current screen.");
+  if (!step.action.includes("click"))
+    return { image, width, height, x: 0, y: 0 };
+  const { x, y, w, h } = cropRect(width, height, step);
   if (marker) {
     marker.x = Math.min(width - 1, Math.round((step.x * width) / 1000)) - x;
     marker.y = Math.min(height - 1, Math.round((step.y * height) / 1000)) - y;
   }
-  return image.crop({ x, y, width: w, height: h });
+  return {
+    image: image.crop({ x, y, width: w, height: h }),
+    width,
+    height,
+    x,
+    y,
+  };
 }
-function patchMatches(old, current, step) {
+function patchMatches(old, current, step, { ignore = [] } = {}) {
   if (!old || !current) return false;
-  if (old === current) return !nativeImage.createFromDataURL(old).isEmpty();
+  if (old === current && !ignore.length)
+    return !nativeImage.createFromDataURL(old).isEmpty();
   const a = region(old, step),
     b = region(current, step);
-  const size = a.getSize(),
-    other = b.getSize();
+  const size = a.image.getSize(),
+    other = b.image.getSize();
   if (size.width !== other.width || size.height !== other.height) return false;
-  const first = a.toBitmap(),
-    second = b.toBitmap();
+  if (a.width !== b.width || a.height !== b.height) return false;
+  const first = a.image.toBitmap(),
+    second = b.image.toBitmap();
   if (!first.length || first.length !== second.length) return false;
-  // Ignore small JPEG fluctuations and a blinking caret, not a new button.
-  let different = 0;
-  const limit = Math.min(320, Math.ceil((first.length / 4) * 0.003));
-  for (let i = 0; i < first.length; i += 4) {
-    if (
-      Math.abs(first[i] - second[i]) +
-        Math.abs(first[i + 1] - second[i + 1]) +
-        Math.abs(first[i + 2] - second[i + 2]) >
-        84 &&
-      ++different > limit
-    )
-      return false;
+  const masked = ignore
+    .map((r) => ({
+      x0: Math.max(0, Math.floor(r.x0 * a.width) - a.x),
+      y0: Math.max(0, Math.floor(r.y0 * a.height) - a.y),
+      x1: Math.min(size.width, Math.ceil(r.x1 * a.width) - a.x),
+      y1: Math.min(size.height, Math.ceil(r.y1 * a.height) - a.y),
+    }))
+    .filter((r) => r.x1 > r.x0 && r.y1 > r.y0);
+  if (!masked.length) {
+    // Ignore small JPEG fluctuations and a blinking caret, not a new button.
+    let different = 0;
+    const limit = Math.min(320, Math.ceil((first.length / 4) * 0.003));
+    for (let i = 0; i < first.length; i += 4) {
+      if (
+        Math.abs(first[i] - second[i]) +
+          Math.abs(first[i + 1] - second[i + 1]) +
+          Math.abs(first[i + 2] - second[i + 2]) >
+          84 &&
+        ++different > limit
+      )
+        return false;
+    }
+    return true;
   }
-  return true;
+  const skipped = (px, py) =>
+    masked.some((m) => px >= m.x0 && px < m.x1 && py >= m.y0 && py < m.y1);
+  let compared = 0,
+    different = 0;
+  for (let py = 0; py < size.height; py++) {
+    for (let px = 0; px < size.width; px++) {
+      if (skipped(px, py)) continue;
+      compared++;
+      const i = (py * size.width + px) * 4;
+      if (
+        Math.abs(first[i] - second[i]) +
+          Math.abs(first[i + 1] - second[i + 1]) +
+          Math.abs(first[i + 2] - second[i + 2]) >
+        84
+      )
+        different++;
+    }
+  }
+  if (
+    step.action.includes("click") &&
+    compared < (size.width * size.height) / 2
+  )
+    return false;
+  const limit = Math.min(320, Math.ceil(compared * 0.003));
+  return different <= limit;
 }
 
 let pending,
@@ -91,9 +141,9 @@ function approve(
     }[step.action],
   );
   const marker = click ? {} : null;
-  let picture = click ? region(frame, step, marker).toDataURL() : null;
+  let picture = click ? region(frame, step, marker).image.toDataURL() : null;
   if (step.action === "copy_region") {
-    const image = region(frame, step),
+    const { image } = region(frame, step),
       { width, height } = image.getSize();
     picture = image
       .crop({

@@ -193,6 +193,30 @@ const shared = () => {
   return display;
 };
 const apiKey = () => readKey(provider(), config, safeStorage, providerEnv);
+// Background Live video frames keep the command bar visible; track its display
+// bounds per frame so patchMatches ignores our own UI changes without hiding occluded clicks.
+const barRects = new Map();
+function rememberBar(dataUrl) {
+  if (
+    !dataUrl ||
+    visibility?.parked ||
+    !bar ||
+    bar.isDestroyed() ||
+    !bar.isVisible?.() ||
+    !bar.getBounds
+  )
+    return;
+  const { bounds } = shared();
+  const b = bar.getBounds();
+  const pad = 6;
+  const x0 = Math.max(0, (b.x - pad - bounds.x) / bounds.width);
+  const y0 = Math.max(0, (b.y - pad - bounds.y) / bounds.height);
+  const x1 = Math.min(1, (b.x + b.width + pad - bounds.x) / bounds.width);
+  const y1 = Math.min(1, (b.y + b.height + pad - bounds.y) / bounds.height);
+  if (x1 <= x0 || y1 <= y0) return;
+  barRects.set(dataUrl, { x0, y0, x1, y1 });
+  if (barRects.size > 12) barRects.delete(barRects.keys().next().value);
+}
 const guard = new Guard({
   access: platformAccess(),
   bounds: () => {
@@ -209,8 +233,14 @@ const guard = new Guard({
       : screen.dipToScreenRect(null, display.bounds);
   },
   showLabel: mark,
-  read: () => media("frame"),
+  read: async () => {
+    if (!reviewing() && visibility.park()) await delay(driver.gnome ? 180 : 55);
+    const frame = await media("frame");
+    rememberBar(frame);
+    return frame;
+  },
   approve: async (proposal) => {
+    if (!reviewing()) visibility.park();
     let keyboard = false;
     const allowed = await approve(proposal, tr, {
       locale,
@@ -247,7 +277,10 @@ const guard = new Guard({
     return allowed;
   },
   reviewMode: () => config.reviewMode || "all",
-  patchMatches,
+  patchMatches: (old, current, step) => {
+    const ignore = [barRects.get(old), barRects.get(current)].filter(Boolean);
+    return patchMatches(old, current, step, { ignore });
+  },
 });
 const numbers = new Numbers({
   guard,
@@ -1053,9 +1086,11 @@ function connect() {
       const count = reviewCount();
       const frame =
         (background !== true && guard.takeFrame()) || (await media("frame"));
-      return token === epoch && count === reviewCount() && !reviewing()
-        ? frame
-        : "";
+      if (token === epoch && count === reviewCount() && !reviewing()) {
+        rememberBar(frame);
+        return frame;
+      }
+      return "";
     },
     arm,
   }));
