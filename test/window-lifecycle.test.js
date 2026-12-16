@@ -150,3 +150,41 @@ test("watchActiveWindow cleanup stops polling immediately", async () => {
   await delay(30);
   assert.equal(reads, 0);
 });
+
+test("Visibility zeros opacity before hiding and restores it before showing", () => {
+  const ops = [];
+  let visible = true;
+  let opacity = 1;
+  const win = {
+    isDestroyed: () => false,
+    isVisible: () => visible,
+    isFocused: () => false,
+    setOpacity: (v) => {
+      opacity = v;
+      ops.push(["opacity", v]);
+    },
+    hide: () => {
+      visible = false;
+      ops.push(["hide", opacity]);
+    },
+    showInactive: () => {
+      visible = true;
+      ops.push(["show", opacity]);
+    },
+  };
+  const visibility = new Visibility(win);
+  assert.ok(visibility.park());
+  visibility.review(true);
+  visibility.review(false);
+  visibility.restore();
+  assert.deepEqual(ops, [
+    ["opacity", 0],
+    ["hide", 0],
+    ["opacity", 1],
+    ["show", 1],
+    ["opacity", 0],
+    ["hide", 0],
+    ["opacity", 1],
+    ["show", 1],
+  ]);
+});

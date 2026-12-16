@@ -242,8 +242,10 @@ const guard = new Guard({
       });
     }
     // The click on Allow belongs to the review. Subsequent input still pauses.
-    if (allowed && driver.gnome && !proposal.signal.aborted)
+    if (allowed && driver.gnome && !proposal.signal.aborted) {
       await driver.reviewed();
+      await delay(180);
+    }
     return allowed;
   },
   reviewMode: () => config.reviewMode || "all",
@@ -871,7 +873,7 @@ async function execute(steps, localOnly, resolveStep) {
     }
     if (pointerInput) {
       if (visibility.park(last)) {
-        await delay(35);
+        await delay(driver.gnome ? 180 : 35);
         observed = await check();
       }
       if (process.platform === "win32")

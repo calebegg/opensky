@@ -42,8 +42,13 @@ function patchMatches(old, current, step) {
     second = b.toBitmap();
   if (!first.length || first.length !== second.length) return false;
   // Ignore small JPEG fluctuations and a blinking caret, not a new button.
+  // Clicks check a small crop around the target; full-screen actions (type/press)
+  // tolerate modest desktop motion (cursors, clocks, spinners) without passing a popup.
   let different = 0;
-  const limit = Math.min(320, Math.ceil((first.length / 4) * 0.003));
+  const pixels = first.length / 4;
+  const limit = step?.action?.includes("click")
+    ? Math.min(320, Math.ceil(pixels * 0.003))
+    : Math.ceil(pixels * 0.02);
   for (let i = 0; i < first.length; i += 4) {
     if (
       Math.abs(first[i] - second[i]) +
@@ -165,7 +170,11 @@ function approve(
       ipcMain.off("opensky:review", respond);
       ipcMain.off("opensky:painted", painted);
       if (registered) globalShortcut.unregister(shortcut);
-      if (!panel.isDestroyed()) panel.destroy();
+      if (!panel.isDestroyed()) {
+        panel.setOpacity?.(0);
+        panel.hide?.();
+        panel.destroy();
+      }
       if (ready) onVisible?.(false);
       resolve(answer && ready && !signal.aborted);
     };

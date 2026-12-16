@@ -23,6 +23,7 @@ class Visibility {
         return false;
     }
     this.parked = true;
+    this.win.setOpacity?.(0);
     this.win.hide();
     return true;
   }
@@ -30,14 +31,21 @@ class Visibility {
   // rechecking the target, unless the user has taken focus.
   review(visible) {
     if (!this.parked || this.win.isDestroyed()) return;
-    if (visible) this.win.showInactive();
-    else if (!this.win.isFocused()) this.win.hide();
+    if (visible) {
+      this.win.setOpacity?.(1);
+      this.win.showInactive();
+    } else if (!this.win.isFocused()) {
+      this.win.setOpacity?.(0);
+      this.win.hide();
+    }
   }
   restore() {
     if (!this.parked) return;
     this.parked = false;
-    if (!this.win.isDestroyed() && !this.win.isVisible())
+    if (!this.win.isDestroyed() && !this.win.isVisible()) {
+      this.win.setOpacity?.(1);
       this.win.showInactive();
+    }
   }
 }
 
