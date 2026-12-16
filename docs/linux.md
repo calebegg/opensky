@@ -19,6 +19,8 @@ yay -S --needed wlrctl
 sudo apt install python3-gi gir1.2-gst-plugins-base-1.0 gstreamer1.0-pipewire
 ```
 
+**On NixOS (from source)**, run in a shell with `nodejs_24`, `electron` (with `ELECTRON_OVERRIDE_DIST_PATH`), `python3` + `pygobject3`, `gobject-introspection`, `gst_all_1.gstreamer`, `gst_all_1.gst-plugins-base`, `pipewire`, and `libxkbcommon` on `LD_LIBRARY_PATH`.
+
 For the tray icon, your desktop needs a status notifier host. To save an API key, unlock Secret Service or KWallet.
 
 ## 2. Install Opensky

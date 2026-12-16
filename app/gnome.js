@@ -1,6 +1,7 @@
 // GNOME Wayland only lets an app see the screen or send input through the
 // desktop portal. One helper holds that session, so the person approves once.
 const { spawn: start } = require("node:child_process");
+const fs = require("node:fs");
 const path = require("node:path");
 
 const SILENT = 90000;
@@ -56,9 +57,10 @@ function portalSource(sources, displays, selected) {
 }
 
 class Portal {
-  constructor({ spawn = start, silent = SILENT } = {}) {
+  constructor({ spawn = start, silent = SILENT, has = fs.existsSync } = {}) {
     this.spawn = spawn;
     this.silent = silent;
+    this.has = has;
     this.requests = new Map();
     this.id = 0;
     this.touched = false;
@@ -91,21 +93,25 @@ class Portal {
     // hand back the new one before asking again.
     await this.gone;
     if (!current()) throw Error(ENDED);
+    const systemPython = this.has("/usr/bin/python3");
+    const python = systemPython ? "/usr/bin/python3" : "python3";
     // Use the system libraries and desktop session. Provider keys and the
     // AppImage's library overrides have no place in the Python helper.
-    const env = { PATH: "/usr/bin:/bin" };
+    const env = {
+      PATH: systemPython
+        ? "/usr/bin:/bin"
+        : process.env.PATH || "/usr/bin:/bin",
+    };
+    const allowed = process.env.APPIMAGE
+      ? /^(HOME|USER|LANG|LANGUAGE|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_\w+|LC_\w+|PIPEWIRE_REMOTE)$/
+      : /^(HOME|USER|LANG|LANGUAGE|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_\w+|LC_\w+|PIPEWIRE_REMOTE|GI_TYPELIB_PATH|GST_PLUGIN_SYSTEM_PATH_1_0|LD_LIBRARY_PATH)$/;
     for (const [name, value] of Object.entries(process.env)) {
-      if (
-        /^(HOME|USER|LANG|LANGUAGE|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_\w+|LC_\w+|PIPEWIRE_REMOTE)$/.test(
-          name,
-        )
-      )
-        env[name] = value;
+      if (allowed.test(name)) env[name] = value;
     }
     const file = path
       .join(__dirname, "gnome-portal.py")
       .replace("app.asar" + path.sep, "app.asar.unpacked" + path.sep);
-    const child = (this.child = this.spawn("/usr/bin/python3", ["-I", file], {
+    const child = (this.child = this.spawn(python, ["-I", file], {
       env,
       stdio: ["pipe", "pipe", "pipe"],
     }));
