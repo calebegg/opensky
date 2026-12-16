@@ -458,3 +458,74 @@ assert "A" not in portal.layout_keys("ir") and "س" in portal.layout_keys("ir")
   const result = spawnSync("/usr/bin/python3", ["-c", code, file]);
   assert.equal(result.status, 0, String(result.stderr));
 });
+
+test("an incomplete GNOME approval clears saved restore tokens instead of looping", () => {
+  const code = String.raw`
+import runpy, sys
+from unittest.mock import Mock, patch
+
+gi = Mock()
+class FakeBus:
+    def __init__(self):
+        self.subs = {}
+        self.count = 0
+    def get_unique_name(self):
+        return ":1.42"
+    def signal_subscribe(self, _bus, _iface, _sig, path, _arg0, _flags, cb):
+        self.count += 1
+        self.subs[self.count] = (path, cb)
+        return self.count
+    def signal_unsubscribe(self, sub):
+        self.subs.pop(sub, None)
+    def call_sync(self, _bus, _path, iface, method, params, *_args):
+        opts = params.args[-1]
+        token = opts["handle_token"].args
+        sender = "1_42"
+        req_path = f"/org/freedesktop/portal/desktop/request/{sender}/{token}"
+        _, cb = next(iter([v for v in self.subs.items() if v[1][0] == req_path]))[1]
+        if method == "CreateSession":
+            cb(None, None, req_path, None, None, Mock(unpack=lambda: (0, {"session_handle": "/s/1"})))
+        elif method == "Start":
+            cb(None, None, req_path, None, None, Mock(unpack=lambda: (0, {
+                "devices": 0,
+                "streams": [(1, {"size": (800, 600)})],
+                "restore_token": "partial-token",
+            })))
+        else:
+            cb(None, None, req_path, None, None, Mock(unpack=lambda: (0, {})))
+
+class FakePortalError(Exception):
+    def __init__(self, message=""):
+        super().__init__(message)
+        self.message = message
+
+class FakeGLib:
+    Error = FakePortalError
+    @staticmethod
+    def Variant(_sig, val):
+        return Mock(args=val)
+    @staticmethod
+    def timeout_add(*_a):
+        return 1
+
+gi.repository.Gio.bus_get_sync.return_value = FakeBus()
+gi.repository.GLib = FakeGLib
+with patch.dict("sys.modules", {"gi": gi, "gi.repository": gi.repository}):
+    mod = runpy.run_path(sys.argv[1])
+
+events = []
+d = mod["Desktop"](Mock(), lambda msg: events.append(msg))
+errors = []
+d.start("stale-token", lambda r: None, lambda e: errors.append(e))
+assert events == [{"event": "token", "token": ""}], events
+assert errors and "Allow Remote Interaction" in errors[0], errors
+`;
+  const file = path.join(__dirname, "../app/gnome-portal.py");
+  const res = spawnSync(
+    process.platform === "win32" ? "python" : "python3",
+    ["-I", "-B", "-c", code, file],
+    { encoding: "utf8" },
+  );
+  if (res.error?.code === "ENOENT") return;
+  assert.equal(res.status, 0, res.stderr + res.stdout);
+});

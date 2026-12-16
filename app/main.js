@@ -1480,7 +1480,10 @@ else
             return null;
           }
         },
-        save: (token) => fs.writeFileSync(file, token, { mode: 0o600 }),
+        save: (token) =>
+          token
+            ? fs.writeFileSync(file, token, { mode: 0o600 })
+            : fs.rmSync(file, { force: true }),
       };
       // GNOME has its own stop button. Stop listening too, not just sharing.
       driver.portal.ended = (message) => {

@@ -208,17 +208,24 @@ class Desktop:
             self.bus.signal_unsubscribe(subscription)
             self.waiting = None
             code, results = params.unpack()
-            # GNOME replaces the token each time, so keep it even when stopping.
-            if results.get("restore_token"):
-                self.emit({"event": "token", "token": results["restore_token"]})
             if self.stopping:
+                # GNOME replaces the token each time, so keep it even when stopping.
+                if results.get("restore_token"):
+                    self.emit({"event": "token", "token": results["restore_token"]})
                 self.session = results.get("session_handle", self.session)
                 self.finish()
             elif code == 0:
                 try:
                     done(results)
                 except Exception as error:
+                    if results.get("restore_token"):
+                        self.emit({"event": "token", "token": ""})
                     fail(describe(error))
+                else:
+                    if results.get("restore_token"):
+                        self.emit(
+                            {"event": "token", "token": results["restore_token"]}
+                        )
             elif code == 1:
                 fail("Screen sharing was declined. Try again and choose Share.")
             else:
