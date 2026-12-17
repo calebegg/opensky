@@ -489,9 +489,11 @@ class Desktop:
 
     def move(self, message):
         x, y = message["x"], message["y"]
-        self.target = (x, y)
         if self.scaled():
             if self.cursor is None:
+                # Request an initial position and wait for metadata before
+                # sending a relative delta from it.
+                self.target = self.origin
                 self.notify(
                     "NotifyPointerMotionAbsolute",
                     "(oa{sv}udd)",
@@ -499,16 +501,16 @@ class Desktop:
                     0.0,
                     0.0,
                 )
-                origin = self.origin
             else:
-                origin = self.cursor
-            self.notify(
-                "NotifyPointerMotion",
-                "(oa{sv}dd)",
-                float(x - origin[0]),
-                float(y - origin[1]),
-            )
+                self.target = (x, y)
+                self.notify(
+                    "NotifyPointerMotion",
+                    "(oa{sv}dd)",
+                    float(x - self.cursor[0]),
+                    float(y - self.cursor[1]),
+                )
         else:
+            self.target = (x, y)
             self.notify(
                 "NotifyPointerMotionAbsolute",
                 "(oa{sv}udd)",
@@ -522,22 +524,35 @@ class Desktop:
         return (
             not self.stopping
             and self.cursor is not None
+            and self.target == target
             and self.observed > self.requested
             and tuple(round(value) for value in self.cursor) == target
         )
 
     def after_move(self, message, done, fail):
+        goal = (message["x"], message["y"])
+        initializing = self.scaled() and self.cursor is None
         self.move(message)
-        target = self.target
         deadline = self.requested + 0.35
 
         def check():
+            nonlocal initializing, deadline
             if self.stopping:
                 return False
-            if self.confirmed(target):
+            if initializing:
+                if self.confirmed(self.origin):
+                    initializing = False
+                    if goal == self.origin:
+                        done()
+                        return False
+                    self.move(message)
+                    deadline = self.requested + 0.35
+                    return True
+            elif self.confirmed(goal):
                 done()
                 return False
             if time.monotonic() >= deadline:
+                self.target = None
                 fail("Paused. GNOME could not confirm the pointer position.")
                 return False
             return True
