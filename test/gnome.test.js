@@ -463,7 +463,7 @@ assert "A" not in portal.layout_keys("ir") and "س" in portal.layout_keys("ir")
   assert.equal(result.status, 0, String(result.stderr));
 });
 
-test("the GNOME helper falls back to python3 and keeps non-AppImage library paths while isolating AppImages", async (t) => {
+test("the GNOME helper confines PATH fallback and library paths to non-FHS source setups", async (t) => {
   const vars = {
     GI_TYPELIB_PATH: "/nix/store/demo/lib/girepository-1.0",
     GST_PLUGIN_SYSTEM_PATH_1_0: "/nix/store/demo/lib/gstreamer-1.0",
@@ -484,6 +484,7 @@ test("the GNOME helper falls back to python3 and keeps non-AppImage library path
     }
   });
 
+  // 1. Non-FHS source setup (no /usr/bin/python3, not AppImage): uses PATH + Nix lib vars.
   const nonFhs = helper({});
   const driverNonFhs = gnome({ spawn: nonFhs.spawn, has: () => false });
   t.after(() => driverNonFhs.close());
@@ -499,15 +500,57 @@ test("the GNOME helper falls back to python3 and keeps non-AppImage library path
   assert.equal(env1.LD_LIBRARY_PATH, vars.LD_LIBRARY_PATH);
   assert.equal(env1.LD_PRELOAD, undefined);
 
+  // 2. Standard FHS install from source (/usr/bin/python3 present, not AppImage): stays restricted.
+  const standard = helper({});
+  const driverStandard = gnome({ spawn: standard.spawn, has: () => true });
+  t.after(() => driverStandard.close());
+  await driverStandard.open();
+  assert.equal(standard.started[0].file, "/usr/bin/python3");
+  const env2 = standard.started[0].options.env;
+  assert.equal(env2.PATH, "/usr/bin:/bin");
+  assert.equal(env2.LD_LIBRARY_PATH, undefined);
+  assert.equal(env2.GI_TYPELIB_PATH, undefined);
+  assert.equal(env2.GST_PLUGIN_SYSTEM_PATH_1_0, undefined);
+  assert.equal(env2.LD_PRELOAD, undefined);
+
+  // 3. Packaged AppImage with /usr/bin/python3: stays restricted.
   process.env.APPIMAGE = "/tmp/Opensky.AppImage";
   const appimage = helper({});
   const driverAppImage = gnome({ spawn: appimage.spawn, has: () => true });
   t.after(() => driverAppImage.close());
   await driverAppImage.open();
   assert.equal(appimage.started[0].file, "/usr/bin/python3");
-  const env2 = appimage.started[0].options.env;
-  assert.equal(env2.PATH, "/usr/bin:/bin");
-  assert.equal(env2.LD_LIBRARY_PATH, undefined);
-  assert.equal(env2.GI_TYPELIB_PATH, undefined);
-  assert.equal(env2.GST_PLUGIN_SYSTEM_PATH_1_0, undefined);
+  const env3 = appimage.started[0].options.env;
+  assert.equal(env3.PATH, "/usr/bin:/bin");
+  assert.equal(env3.LD_LIBRARY_PATH, undefined);
+  assert.equal(env3.GI_TYPELIB_PATH, undefined);
+  assert.equal(env3.GST_PLUGIN_SYSTEM_PATH_1_0, undefined);
+  assert.equal(env3.LD_PRELOAD, undefined);
+
+  // 4. Packaged AppImage without /usr/bin/python3: does not fall back to PATH and fails clearly.
+  const missing = helper({
+    boot(child) {
+      setImmediate(() =>
+        child.emit(
+          "error",
+          Object.assign(Error("spawn /usr/bin/python3 ENOENT"), {
+            code: "ENOENT",
+          }),
+        ),
+      );
+    },
+  });
+  const driverMissing = gnome({ spawn: missing.spawn, has: () => false });
+  t.after(() => driverMissing.close());
+  await assert.rejects(
+    driverMissing.open(),
+    /Install python3 to control GNOME on Wayland\./,
+  );
+  assert.equal(missing.started[0].file, "/usr/bin/python3");
+  const env4 = missing.started[0].options.env;
+  assert.equal(env4.PATH, "/usr/bin:/bin");
+  assert.equal(env4.LD_LIBRARY_PATH, undefined);
+  assert.equal(env4.GI_TYPELIB_PATH, undefined);
+  assert.equal(env4.GST_PLUGIN_SYSTEM_PATH_1_0, undefined);
+  assert.equal(env4.LD_PRELOAD, undefined);
 });

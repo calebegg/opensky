@@ -94,17 +94,20 @@ class Portal {
     await this.gone;
     if (!current()) throw Error(ENDED);
     const systemPython = this.has("/usr/bin/python3");
-    const python = systemPython ? "/usr/bin/python3" : "python3";
-    // Use the system libraries and desktop session. Provider keys and the
-    // AppImage's library overrides have no place in the Python helper.
+    // Confine PATH/library inheritance to documented non-FHS source runs.
+    const nonFhs =
+      !systemPython &&
+      !process.env.APPIMAGE &&
+      !__dirname.includes("app.asar" + path.sep);
+    const python = nonFhs ? "python3" : "/usr/bin/python3";
+    // Use the system libraries and desktop session. Provider keys, packaged
+    // builds, and standard installs don't need non-FHS library overrides.
     const env = {
-      PATH: systemPython
-        ? "/usr/bin:/bin"
-        : process.env.PATH || "/usr/bin:/bin",
+      PATH: nonFhs ? process.env.PATH || "/usr/bin:/bin" : "/usr/bin:/bin",
     };
-    const allowed = process.env.APPIMAGE
-      ? /^(HOME|USER|LANG|LANGUAGE|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_\w+|LC_\w+|PIPEWIRE_REMOTE)$/
-      : /^(HOME|USER|LANG|LANGUAGE|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_\w+|LC_\w+|PIPEWIRE_REMOTE|GI_TYPELIB_PATH|GST_PLUGIN_SYSTEM_PATH_1_0|LD_LIBRARY_PATH)$/;
+    const allowed = nonFhs
+      ? /^(HOME|USER|LANG|LANGUAGE|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_\w+|LC_\w+|PIPEWIRE_REMOTE|GI_TYPELIB_PATH|GST_PLUGIN_SYSTEM_PATH_1_0|LD_LIBRARY_PATH)$/
+      : /^(HOME|USER|LANG|LANGUAGE|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_\w+|LC_\w+|PIPEWIRE_REMOTE)$/;
     for (const [name, value] of Object.entries(process.env)) {
       if (allowed.test(name)) env[name] = value;
     }
